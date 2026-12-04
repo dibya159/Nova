@@ -89,7 +89,9 @@ import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmai
 import {getFirestore,collection,getDocs,doc,getDoc,addDoc,serverTimestamp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 import {initBridge} from "./bridge.js";
 
-/* ====== FIREBASE CONFIG ====== */
+/* ====== FIREBASE & GEMINI KEYS ====== */
+const GEMINI_API_KEY="AIzaSyB8kRVhA9ELK_0p01GGkEwKNFoMiSIfP70";
+
 const firebaseConfig={
   apiKey:"AIzaSyB8kRVhA9ELK_0p01GGkEwKNFoMiSIfP70",
   authDomain:"nova-e4714.firebaseapp.com",
@@ -157,7 +159,6 @@ function say(t,l){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(
 async function ask(text,img){
   if(!text.trim())return;
 
-  // Bridge command hooks (jaise "/time" ya custom module commands)
   if(bridgeAPI && await bridgeAPI.handleCommand(text))return;
 
   addMsg(text,"u");$("st").textContent="Soch raha hoon…";
@@ -166,8 +167,9 @@ async function ask(text,img){
   chatHistory.push({role:"user",parts});
 
   try{
+    const activeKey=(GEMINI_API_KEY||firebaseConfig.apiKey||"").trim();
     const res=await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(activeKey)}`,
       {
         method:"POST",
         headers:{"Content-Type":"application/json"},
