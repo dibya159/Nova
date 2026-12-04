@@ -1,9 +1,0 @@
-{
-  "features": [
-    {
-      "name": "quick-tools",
-      "entry": "./features/quick-tools/feature.js",
-      "enabled": true
-    }
-  ]
-}
