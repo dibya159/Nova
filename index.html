@@ -80,7 +80,6 @@ video{width:100%;border-radius:14px;margin-top:8px;display:none;background:#000}
   </section>
 
   <section class="glass"><h2>Modules (Firebase se)</h2><ul id="mods"></ul></section>
-</div>
 </main>
 </div>
 
@@ -90,10 +89,15 @@ import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmai
 import {getFirestore,collection,getDocs,doc,getDoc,addDoc,serverTimestamp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 import {getAI,getGenerativeModel,GoogleAIBackend} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-ai.js";
 
-/* ====== FIREBASE CONFIG: apna config yahan paste karo ====== */
+/* ====== FIREBASE CONFIG ====== */
 const firebaseConfig={
-  apiKey:"YOUR_API_KEY",authDomain:"YOUR_PROJECT.firebaseapp.com",projectId:"YOUR_PROJECT",
-  storageBucket:"YOUR_PROJECT.appspot.com",messagingSenderId:"000000000000",appId:"1:000000000000:web:xxxxxxxx"
+  apiKey:"AIzaSyB8kRVhA9ELK_0p01GGkEwKNFoMiSIfP70",
+  authDomain:"nova-e4714.firebaseapp.com",
+  projectId:"nova-e4714",
+  storageBucket:"nova-e4714.firebasestorage.app",
+  messagingSenderId:"460539155416",
+  appId:"1:460539155416:web:ab7b2e215110f845d298ad",
+  measurementId:"G-3EL2H3M37R"
 };
 const WAKE=/\b(hey|hay|he|हे|हेय)\s*(nova|nova|नोवा|नोवा)\b/i;
 let MAX_MIN=10; // firestore config/app se override hota hai, lekin kabhi 10 se zyada nahi
