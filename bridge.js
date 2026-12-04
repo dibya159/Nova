@@ -11,9 +11,9 @@
 
   var CONFIG = {
     featuresUrl: "./features.json",
-    geminiApiKey: "AQ.Ab8RN6KVgqQNw5RNRNNSIjhdFXHgftj1sDB7RyqFElxfrE5c-w",
+    geminiKey: "AQ.Ab8RN6KVgqQNw5RNRNNSIjhdFXHgftj1sDB7RyqFElxfrE5c-w",
     model: "gemini-3.5-flash-lite",
-    activeTabKey: "nova_brain_active_tab_v1"
+    activeTabKey: "nova_brain_active_tab_v2"
   };
 
   var db = null;
@@ -31,17 +31,15 @@
     if (el) el.textContent = text;
   }
 
-  // Initialize Firebase Firestore
   try {
     if (!firebase.apps.length) {
       firebase.initializeApp(FIREBASE_CONFIG);
     }
     db = firebase.firestore();
   } catch (err) {
-    console.error("Firebase init failed:", err);
+    console.warn("Firebase init notice:", err.message);
   }
 
-  // Event system
   var listeners = {};
   function on(name, fn) {
     if (!listeners[name]) listeners[name] = [];
@@ -54,7 +52,6 @@
     }
   }
 
-  // Real-time synchronization of memories from Firestore
   function listenMemories() {
     if (!db) return;
     db.collection("brain_memories")
@@ -68,13 +65,11 @@
         });
         memoriesCache = list;
         emit("memories:updated", memoriesCache);
-      }, function(error) {
-        console.warn("Firestore onSnapshot error:", error.message);
-        setStatus("DB Offline");
+      }, function(err) {
+        console.warn("Firestore sync note:", err.message);
       });
   }
 
-  // Smart Classifier: categorize & extract keywords
   function classifyFact(text) {
     var lower = text.toLowerCase();
     var category = "general";
@@ -100,7 +95,6 @@
     };
   }
 
-  // Add memory to Firestore
   async function saveMemory(factText, manualCategory) {
     var clean = String(factText || "").trim();
     if (!clean) return;
@@ -110,33 +104,38 @@
       fact: clean,
       category: manualCategory || meta.category,
       keywords: meta.keywords,
-      timestamp: firebase.firestore.FieldValue.serverTimestamp()
+      createdAt: Date.now()
     };
 
     if (db) {
-      await db.collection("brain_memories").add(item);
-    } else {
-      item.id = "local_" + Date.now();
-      memoriesCache.unshift(item);
-      emit("memories:updated", memoriesCache);
+      try {
+        item.timestamp = firebase.firestore.FieldValue.serverTimestamp();
+        await db.collection("brain_memories").add(item);
+        return;
+      } catch (e) {
+        console.warn("Firestore write fallback:", e.message);
+      }
     }
+
+    item.id = "local_" + Date.now();
+    memoriesCache.unshift(item);
+    emit("memories:updated", memoriesCache);
   }
 
-  // Delete memory
   async function deleteMemory(id) {
-    if (db && id && !id.startsWith("local_")) {
-      await db.collection("brain_memories").doc(id).delete();
-    } else {
-      memoriesCache = memoriesCache.filter(function(m) { return m.id !== id; });
-      emit("memories:updated", memoriesCache);
+    if (db && id && String(id).indexOf("local_") !== 0) {
+      try {
+        await db.collection("brain_memories").doc(id).delete();
+        return;
+      } catch (e) {}
     }
+    memoriesCache = memoriesCache.filter(function(m) { return m.id !== id; });
+    emit("memories:updated", memoriesCache);
   }
 
-  // Filter memories strictly relevant to user's question (Smart RAG - save tokens!)
   function getRelevantMemories(query) {
     var q = query.toLowerCase();
 
-    // If query asks for complete memory / summary
     if (/(kya yaad hai|sab batao|sari memory|meri yadein|what do you know|all memories)/i.test(q)) {
       return memoriesCache.slice(0, 15);
     }
@@ -144,11 +143,9 @@
     var detected = classifyFact(q);
     var scored = memoriesCache.map(function(item) {
       var score = 0;
-      // Category match
       if (item.category === detected.category && item.category !== "general") {
         score += 4;
       }
-      // Keyword overlap
       if (item.keywords && Array.isArray(item.keywords)) {
         for (var i = 0; i < detected.keywords.length; i++) {
           if (item.keywords.indexOf(detected.keywords[i]) !== -1) {
@@ -156,7 +153,6 @@
           }
         }
       }
-      // Direct text inclusion
       if (q.indexOf(item.fact.toLowerCase()) !== -1 || item.fact.toLowerCase().indexOf(q) !== -1) {
         score += 5;
       }
@@ -168,17 +164,54 @@
       .sort(function(a, b) { return b.score - a.score; })
       .map(function(x) { return x.item; });
 
-    // Always include identity and core rules if available (max 1 of each) to maintain persona
     var identityItem = memoriesCache.find(function(m) { return m.category === "identity"; });
     if (identityItem && filtered.indexOf(identityItem) === -1) {
       filtered.unshift(identityItem);
     }
 
-    // Limit to max 4 most relevant items to save Google API tokens!
     return filtered.slice(0, 4);
   }
 
-  // Script Loader
+  async function callGemini(urlPath, payload) {
+    var key = (CONFIG.geminiKey || "").trim();
+    var baseUrl = "https://generativelanguage.googleapis.com/v1beta/models/" +
+      encodeURIComponent(CONFIG.model) + ":" + urlPath;
+
+    var res = await fetch(baseUrl + "?key=" + encodeURIComponent(key), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+
+    if (!res.ok && key.indexOf("AQ.") === 0) {
+      var errPreview = await res.clone().json().catch(function() { return {}; });
+      var msg = (errPreview && errPreview.error && errPreview.error.message) || "";
+      if (/api key not valid|invalid argument/i.test(msg)) {
+        var resHeader = await fetch(baseUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": key
+          },
+          body: JSON.stringify(payload)
+        });
+        if (resHeader.ok) return resHeader;
+
+        var resBearer = await fetch(baseUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + key
+          },
+          body: JSON.stringify(payload)
+        });
+        if (resBearer.ok) return resBearer;
+      }
+    }
+
+    return res;
+  }
+
   function loadScript(src) {
     return new Promise(function(resolve, reject) {
       var existing = document.querySelector('script[data-bridge-src="' + src + '"]');
@@ -220,7 +253,7 @@
       }
       stage.innerHTML = "";
       await mod.mount(stage, window.NovaBridge);
-      setStatus("Connected");
+      setStatus("Ready");
     } catch (err) {
       setStatus("Error");
       stage.innerHTML = '<div class="glass" style="color:#fca5a5;font-size:13px;">Error: ' + err.message + '</div>';
@@ -260,13 +293,15 @@
     getRelevantMemories: getRelevantMemories,
     saveMemory: saveMemory,
     deleteMemory: deleteMemory,
+    callGemini: callGemini,
+    setKey: function(newKey) { CONFIG.geminiKey = String(newKey || "").trim(); },
     setStatus: setStatus,
     on: on,
     emit: emit
   };
 
   async function initBridge() {
-    setStatus("Connecting DB");
+    setStatus("Starting");
     listenMemories();
 
     try {
@@ -274,13 +309,13 @@
       if (!res.ok) throw new Error("features.json load failed");
       var data = await res.json();
       var list = (data && Array.isArray(data.features)) ? data.features.filter(function(x) { return x.enabled !== false; }) : [];
-      setMeta((data.appName || "Nova AI Brain") + " • Firebase Cloud Synced");
+      setMeta((data.appName || "Nova AI Brain") + " • Smart Auth + Firebase");
       buildTabs(list);
     } catch (err) {
       setStatus("Bridge Error");
       var stage = document.getElementById("stage");
       if (stage) {
-        stage.innerHTML = '<div class="glass" style="font-size:13px;line-height:1.5;color:#fca5a5;">' + err.message + '<br><span style="color:#94a3b8;">GitHub Pages ya local web server par open karein.</span></div>';
+        stage.innerHTML = '<div class="glass" style="font-size:13px;line-height:1.5;color:#fca5a5;">' + err.message + '<br><span style="color:#94a3b8;">GitHub Pages ya local server par open karein.</span></div>';
       }
     }
   }
