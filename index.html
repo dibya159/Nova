@@ -90,7 +90,7 @@ import {getFirestore,collection,getDocs,doc,getDoc,addDoc,serverTimestamp} from 
 import {initBridge} from "./bridge.js";
 
 /* ====== FIREBASE & GEMINI KEYS ====== */
-const GEMINI_API_KEY="AIzaSyBSTnEDZiVXS4jwhuGbpWGW21U_IX9FFYk";
+const GEMINI_API_KEY="AIzaSyB8TNEoZIVXS4jwhugbpGw21U_LN9FYYK";
 
 const firebaseConfig={
   apiKey:"AIzaSyB8kRVhA9ELK_0p01GGkEwKNFoMiSIfP70",
@@ -169,7 +169,7 @@ async function ask(text,img){
   try{
     const activeKey=(GEMINI_API_KEY||firebaseConfig.apiKey||"").trim();
     const res=await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(activeKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(activeKey)}`,
       {
         method:"POST",
         headers:{"Content-Type":"application/json"},
