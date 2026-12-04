@@ -172,17 +172,20 @@
     return filtered.slice(0, 4);
   }
 
+  // Smart Gemini Request: supports both standard AIza key param and AQ. token/header fallback
   async function callGemini(urlPath, payload) {
     var key = (CONFIG.geminiKey || "").trim();
     var baseUrl = "https://generativelanguage.googleapis.com/v1beta/models/" +
       encodeURIComponent(CONFIG.model) + ":" + urlPath;
 
+    // 1. Try query key param first (standard for AIza... and some AQ keys)
     var res = await fetch(baseUrl + "?key=" + encodeURIComponent(key), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
     });
 
+    // 2. If key param is rejected as invalid and key starts with AQ., try x-goog-api-key header + Bearer fallback
     if (!res.ok && key.indexOf("AQ.") === 0) {
       var errPreview = await res.clone().json().catch(function() { return {}; });
       var msg = (errPreview && errPreview.error && errPreview.error.message) || "";
