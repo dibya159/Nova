@@ -1,0 +1,20 @@
+{
+  "appName": "Nova AI Brain Bridge",
+  "version": "2.0.0",
+  "features": [
+    {
+      "id": "brain-chat",
+      "label": "Brain Chat",
+      "title": "Smart Live Chat",
+      "entry": "./features/brain-chat/feature.js",
+      "enabled": true
+    },
+    {
+      "id": "memory-vault",
+      "label": "Memory Vault",
+      "title": "Cloud Memory Vault",
+      "entry": "./features/memory-vault/feature.js",
+      "enabled": true
+    }
+  ]
+}
