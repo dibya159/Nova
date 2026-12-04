@@ -76,10 +76,10 @@ video{width:100%;border-radius:14px;margin-top:8px;display:none;background:#000}
 
   <section class="glass">
     <h2>App control & gestures</h2>
-    <p class="pill">Browser dusre apps ko control nahi kar sakta. Iske liye Android Accessibility Service wala native app chahiye. Module system ke through command bhejne ka hook ready hai.</p>
+    <p class="pill">Browser dusre apps ko control nahi kar sakta. Iske liye Android Accessibility Service wala native app chahiye. Bridge & module system ke through command hook ready hai.</p>
   </section>
 
-  <section class="glass"><h2>Modules (Firebase se)</h2><ul id="mods"></ul></section>
+  <section class="glass"><h2>Modules</h2><ul id="mods"></ul></section>
 </main>
 </div>
 
@@ -87,7 +87,7 @@ video{width:100%;border-radius:14px;margin-top:8px;display:none;background:#000}
 import {initializeApp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 import {getFirestore,collection,getDocs,doc,getDoc,addDoc,serverTimestamp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
-import {getAI,getGenerativeModel,GoogleAIBackend} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-ai.js";
+import {initBridge} from "./bridge.js";
 
 /* ====== FIREBASE CONFIG ====== */
 const firebaseConfig={
@@ -100,11 +100,11 @@ const firebaseConfig={
   measurementId:"G-3EL2H3M37R"
 };
 const WAKE=/\b(hey|hay|he|हे|हेय)\s*(nova|nova|नोवा|नोवा)\b/i;
-let MAX_MIN=10; // firestore config/app se override hota hai, lekin kabhi 10 se zyada nahi
+let MAX_MIN=10;
 
 const $=id=>document.getElementById(id);
 const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
-let model,chat,user,lang="hi-IN",rec,listening=false,awake=false,tEnd=0,tInt,stream;
+let user,lang="hi-IN",rec,listening=false,awake=false,tEnd=0,tInt,stream,chatHistory=[],bridgeAPI=null;
 
 /* ---------- Auth ---------- */
 const err=m=>$("err").textContent=m||"";
@@ -116,48 +116,82 @@ onAuthStateChanged(auth,async u=>{
   if(u)await boot();
 });
 
-/* ---------- Boot: config + modules sirf Firebase se ---------- */
+/* ---------- Boot: config + bridge + modules ---------- */
 async function boot(){
-  let sys="";
-  try{const c=await getDoc(doc(db,"config","app"));if(c.exists()){const d=c.data();sys=d.systemPrompt||"";if(d.maxMinutes)MAX_MIN=Math.min(10,d.maxMinutes);}}catch(e){}
-  model=getGenerativeModel(getAI(app,{backend:new GoogleAIBackend()}),{
-    model:"gemini-2.5-flash",
-    systemInstruction:`Tum Nova ho, ek short aur friendly voice assistant. Har message mein user ki bhasha auto-detect karo aur usi mein jawab do (Hinglish ho to Hinglish). Agar user kahe "is bhasha mein baat karo" to us bhasha mein baat karo jab tak wo badle nahi. Jawab chhota rakho. SIRF JSON do: {"lang":"BCP-47 code jaise hi-IN, en-US, ta-IN","reply":"..."}. ${sys}`,
-    generationConfig:{responseMimeType:"application/json"}
-  });
-  chat=model.startChat();
-  const ctx={user,db,say,addMsg,getLang:()=>lang,ask};
-  $("mods").innerHTML="";
+  let sys="Tum Nova ho, ek short aur friendly voice assistant. Har message mein user ki bhasha auto-detect karo aur usi mein jawab do (Hinglish ho to Hinglish). Agar user kahe 'is bhasha mein baat karo' to us bhasha mein baat karo jab tak wo badle nahi. Jawab chhota rakho. SIRF JSON do: {\"lang\":\"BCP-47 code jaise hi-IN, en-US, ta-IN\",\"reply\":\"...\"}.";
   try{
-    const s=await getDocs(collection(db,"modules"));
-    for(const d of s.docs){
-      const m=d.data();if(m.enabled===false)continue;
-      const li=document.createElement("li");li.textContent="• "+(m.name||d.id);
-      try{
-        const url=URL.createObjectURL(new Blob([m.code||""],{type:"text/javascript"}));
-        const mod=await import(url);URL.revokeObjectURL(url);
-        await mod.default?.(ctx);li.textContent+=" ✓";
-      }catch(e){li.textContent+=" ✗";}
-      $("mods").append(li);
+    const c=await getDoc(doc(db,"config","app"));
+    if(c.exists()){
+      const d=c.data();
+      if(d.systemPrompt)sys+=" "+d.systemPrompt;
+      if(d.maxMinutes)MAX_MIN=Math.min(10,d.maxMinutes);
     }
-  }catch(e){$("mods").innerHTML="<li>Modules load nahi hue (rules check karo)</li>";}
+  }catch(e){}
+
+  chatHistory=[
+    {role:"user",parts:[{text:sys}]},
+    {role:"model",parts:[{text:'{"lang":"hi-IN","reply":"Namaste! Main Nova hoon. Kaise madad karoon?"}'}]}
+  ];
+
+  const ctx={
+    user,
+    db,
+    say,
+    addMsg,
+    getLang:()=>lang,
+    setLang:(l)=>{if(l)lang=l;},
+    ask,
+    emit:(eventName,payload)=>bridgeAPI?.emit(eventName,payload)
+  };
+
+  bridgeAPI=await initBridge(ctx,{
+    listEl:$("mods"),
+    firestoreDb:db
+  });
 }
 
-/* ---------- Chat ---------- */
+/* ---------- Chat via Gemini REST API ---------- */
 function addMsg(t,c){const d=document.createElement("div");d.className="m "+c;d.textContent=t;$("log").append(d);$("log").scrollTop=1e9}
 function say(t,l){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang=l||lang;speechSynthesis.speak(u)}
+
 async function ask(text,img){
   if(!text.trim())return;
+
+  // Bridge command hooks (jaise "/time" ya custom module commands)
+  if(bridgeAPI && await bridgeAPI.handleCommand(text))return;
+
   addMsg(text,"u");$("st").textContent="Soch raha hoon…";
+  const parts=[{text}];
+  if(img)parts.push({inlineData:{mimeType:"image/jpeg",data:img}});
+  chatHistory.push({role:"user",parts});
+
   try{
-    const parts=[text];
-    if(img)parts.push({inlineData:{mimeType:"image/jpeg",data:img}});
-    const r=await chat.sendMessage(parts);
-    let o;try{o=JSON.parse(r.response.text())}catch{o={reply:r.response.text(),lang}}
+    const res=await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+      {
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+          contents:chatHistory,
+          generationConfig:{responseMimeType:"application/json"}
+        })
+      }
+    );
+    const data=await res.json();
+    if(data.error)throw new Error(data.error.message||"API error");
+
+    const raw=data.candidates?.[0]?.content?.parts?.[0]?.text||"{}";
+    chatHistory.push({role:"model",parts:[{text:raw}]});
+
+    let o;try{o=JSON.parse(raw)}catch{o={reply:raw,lang}}
     if(o.lang)lang=o.lang;
     addMsg(o.reply,"a");say(o.reply,lang);
+    bridgeAPI?.emit("nova:reply",{query:text,reply:o.reply,lang});
+
     addDoc(collection(db,"users",user.uid,"history"),{q:text,a:o.reply,lang,t:serverTimestamp()}).catch(()=>{});
-  }catch(e){addMsg("Error: "+(e.message||e),"a")}
+  }catch(e){
+    addMsg("Error: "+(e.message||e),"a");
+  }
   $("st").textContent=listening?"Sun raha hoon — “Hey Nova” bolo":"Mic band hai.";
 }
 $("send").onclick=()=>{ask($("tx").value);$("tx").value=""};
