@@ -172,44 +172,43 @@
     return filtered.slice(0, 4);
   }
 
-  // Smart Gemini Request: supports both standard AIza key param and AQ. token/header fallback
-  async function callGemini(urlPath, payload) {
+  // FIXED: Proper URL query string construction without double question marks (?alt=sse&key=...)
+  async function callGemini(actionPath, payload) {
     var key = (CONFIG.geminiKey || "").trim();
-    var baseUrl = "https://generativelanguage.googleapis.com/v1beta/models/" +
-      encodeURIComponent(CONFIG.model) + ":" + urlPath;
+    var sep = actionPath.indexOf("?") !== -1 ? "&" : "?";
+    var urlWithKey = "https://generativelanguage.googleapis.com/v1beta/models/" +
+      encodeURIComponent(CONFIG.model) + ":" + actionPath + sep + "key=" + encodeURIComponent(key);
 
-    // 1. Try query key param first (standard for AIza... and some AQ keys)
-    var res = await fetch(baseUrl + "?key=" + encodeURIComponent(key), {
+    var res = await fetch(urlWithKey, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
     });
 
-    // 2. If key param is rejected as invalid and key starts with AQ., try x-goog-api-key header + Bearer fallback
+    // Fallback headers for AQ. format if query param rejected
     if (!res.ok && key.indexOf("AQ.") === 0) {
-      var errPreview = await res.clone().json().catch(function() { return {}; });
-      var msg = (errPreview && errPreview.error && errPreview.error.message) || "";
-      if (/api key not valid|invalid argument/i.test(msg)) {
-        var resHeader = await fetch(baseUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": key
-          },
-          body: JSON.stringify(payload)
-        });
-        if (resHeader.ok) return resHeader;
+      var baseUrlClean = "https://generativelanguage.googleapis.com/v1beta/models/" +
+        encodeURIComponent(CONFIG.model) + ":" + actionPath;
 
-        var resBearer = await fetch(baseUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": "Bearer " + key
-          },
-          body: JSON.stringify(payload)
-        });
-        if (resBearer.ok) return resBearer;
-      }
+      var resHeader = await fetch(baseUrlClean, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": key
+        },
+        body: JSON.stringify(payload)
+      });
+      if (resHeader.ok) return resHeader;
+
+      var resBearer = await fetch(baseUrlClean, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer " + key
+        },
+        body: JSON.stringify(payload)
+      });
+      if (resBearer.ok) return resBearer;
     }
 
     return res;
